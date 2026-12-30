@@ -1,4 +1,7 @@
-小壶识种 JarSeed 1.0  |  Windows x64 / RTX 5080
+小壶识种 JarSeed 1.1.0  |  Windows x64 / GeForce RTX 30、40、50 系列
+
+请同时更新两个 EXE。启动后自动显示 GPU 型号、架构与计算批次。无可用 GPU 时搜索按钮禁用。
+多卡优先选择 SM 数量最多的兼容显卡。RTX 5080 已真机验证，30、40 系列仅验证编译和内核。
 
 请先解压，双击 JarSeed.exe。JarGPU.exe 是自动调用的计算组件，两个文件要在同一目录。
 无需安装 Python 或打开 Omnitreign。使用 Windows .NET Framework 4.8、支持 CUDA 13 的 NVIDIA 驱动。

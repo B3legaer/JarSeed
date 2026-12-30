@@ -4,6 +4,7 @@
 #include <fstream>
 #include <chrono>
 #include <algorithm>
+#include <cstring>
 using U=unsigned;
 using L=unsigned long long;
 #define CUDA(x) do {auto e=(x);if(e){fprintf(stderr,"%s: %s\n",#x,cudaGetErrorString(e));exit(1);}}while(0)
@@ -66,8 +67,39 @@ __global__ void run(uint4* state,U first,U count,int window,U* result,int last){
         if(++j==156)j=0;
     }
 }
+// Prefer the compatible device with most SMs. Verify that its native
+// kernel can actually load before announcing it to the UI.
+static int selectGpu(){
+    int count=0;
+    CUDA(cudaGetDeviceCount(&count));
+    int chosen=-1,best=-1;
+    cudaDeviceProp gpu{};
+    const char* reason="no supported GPU (sm_86, sm_89, sm_120)";
+    for(int id=0;id<count;id++){
+        cudaDeviceProp p{};
+        auto err=cudaGetDeviceProperties(&p,id);
+        if(err!=cudaSuccess){reason=cudaGetErrorString(err); continue;}
+        int sm=10*p.major+p.minor;
+        if((sm!=86&&sm!=89&&sm!=120)||
+           p.multiProcessorCount<=best)continue;
+        cudaFuncAttributes attr{};
+        err=cudaSetDevice(id);
+        if(err==cudaSuccess)err=cudaFuncGetAttributes(&attr,run);
+        if(err!=cudaSuccess){reason=cudaGetErrorString(err);cudaGetLastError();continue;}
+        if(attr.binaryVersion!=sm){reason="missing native kernel";continue;}
+        chosen=id;best=p.multiProcessorCount;gpu=p;
+    }
+    if(chosen<0){fprintf(stderr,"%s\n",reason);exit(3);}
+    CUDA(cudaSetDevice(chosen));
+    cudaGetLastError();
+    int batch=best>=60?16384:(best>=30?8192:4096);
+    printf("device=%d sm=%d batch=%d name=%s\n",chosen,gpu.major*10+gpu.minor,batch,gpu.name);
+    fflush(stdout);
+    return batch;
+}
 int main(int argc,char** argv){
-    if(argc!=6){puts("bench limits.txt firstSeed count cursorCount batchSize");return 2;}
+    if(argc==2&&!strcmp(argv[1],"--probe")){selectGpu();return 0;}
+    if(argc!=6){puts("JarGPU --probe | limits.txt firstSeed count cursorCount auto|batchSize");return 2;}
     std::ifstream in(argv[1]);uint2 bounds[100]={};int idx[100]={},i=0;
     U l,h;
     while(in>>l){
@@ -78,7 +110,8 @@ int main(int argc,char** argv){
     if(!in.eof()||i<3)return 2;
     std::sort(idx,idx+i,[&](int a,int b){return bounds[a].y<bounds[b].y;});
     L first=strtoull(argv[2],0,10),count=strtoull(argv[3],0,10);
-    int window=atoi(argv[4]),batch=atoi(argv[5]);
+    int suggested=selectGpu();
+    int window=atoi(argv[4]),batch=!strcmp(argv[5],"auto")?suggested:atoi(argv[5]);
     if(!count||first>=1ULL<<32||count>(1ULL<<32)-first||window<1||window>10000000||
        batch<128||batch%128||batch>262144||L(batch)*window>1000000000ULL)return 2;
     CUDA(cudaMemcpyToSymbol(lim,bounds,sizeof bounds));

@@ -7,6 +7,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Reflection;
+[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyFileVersion("1.1.0.0")]
 
 class Jar : Form {
     static Color ink=Color.FromArgb(24,41,59),teal=Color.FromArgb(0,109,106);
@@ -14,7 +17,8 @@ class Jar : Form {
     ListView list=new ListView();
     PictureBox preview=new PictureBox();
     ComboBox icon=new ComboBox(),neg=new ComboBox(),window=new ComboBox();
-    Label status,info;
+    Label status,info,gpu;
+    bool gpuReady;
     TextBox seed=new TextBox();
     Button add,start,cancel,copy,up,down;
     ProgressBar progress=new ProgressBar();
@@ -39,12 +43,15 @@ class Jar : Form {
         b.SelectedIndex=0;
     }
     public Jar(){
-        Text="小壶识种  |  JarSeed"; BackColor=Color.FromArgb(246,249,250);ForeColor=ink;
+        Text="小壶识种  |  JarSeed 1.1.0"; BackColor=Color.FromArgb(246,249,250);ForeColor=ink;
         Font=new Font("Microsoft YaHei UI",10);AutoScaleMode=AutoScaleMode.None;
         ClientSize=new Size(1000,696);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         StartPosition=FormStartPosition.CenterScreen; AllowDrop=true;
         Txt("小壶识种",24,14,220,44,20,true);
-        Txt("暗淡情景原石  /  新池十连",206,19,360,40,11).ForeColor=teal;
+        Txt("暗淡情景原石  /  新池十连",206,19,233,40,11).ForeColor=teal;
+        gpu=Txt("正在检测 NVIDIA 显卡…",442,19,357,40,9,true);
+        gpu.ForeColor=teal;
+        Shown+=(o,e)=>DetectGpu();
         add=Btn("选择十张截图",810,20,166,Pick,true);
         Txt("每颗选中后截一张，保留完整游戏画面。可拖入 10 张图片；按文件名排序，核对从左到右的顺序。",26,62,950,32);
         Put(list,26,109,438,351);list.View=View.Details;list.FullRowSelect=true;list.HideSelection=false;
@@ -80,9 +87,37 @@ class Jar : Form {
     }
     void Enable(){
         add.Enabled=window.Enabled=!busy;
-        start.Enabled=!busy&&shots.Count==10;cancel.Enabled=worker!=null;
+        start.Enabled=gpuReady&&!busy&&shots.Count==10;cancel.Enabled=worker!=null;
         up.Enabled=down.Enabled=icon.Enabled=neg.Enabled=!busy&&Selected>=0;
         copy.Enabled=!busy&&seed.Text.Length>0;
+    }
+    string GpuError(string err){
+        if(err.Contains("no supported GPU"))return "未找到兼容显卡，需要 GeForce RTX 30、40 或 50 系列。";
+        if(err.Contains("driver")||err.Contains("no CUDA"))return "未检测到可用 CUDA 设备，请检查 NVIDIA 驱动并更新至兼容 CUDA 13 的版本。";
+        return "GPU 检测失败："+err.Trim();
+    }
+    async void DetectGpu(){
+        try{
+            string file=Path.Combine(dir,"JarGPU.exe");
+            if(!File.Exists(file))throw new Exception("缺少 JarGPU.exe，请完整解压新版压缩包。");
+            using(var p=Process.Start(new ProcessStartInfo(file,"--probe"){
+                CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true})){
+                var output=p.StandardOutput.ReadToEndAsync();
+                var errors=p.StandardError.ReadToEndAsync();
+                if(!await Task.Run(()=>p.WaitForExit(20000))){
+                    p.Kill();throw new Exception("显卡检测超时，请检查 NVIDIA 驱动。");
+                }
+                string text=await output,err=await errors;
+                if(p.ExitCode!=0&&err.Length>0)throw new Exception(GpuError(err));
+                var m=Regex.Match(text.Trim(),@"^device=\d+ sm=(\d+) batch=(\d+) name=(.+)$");
+                if(!m.Success)throw new Exception("计算组件版本不符，请同时更新两个 EXE。");
+                gpu.Text=m.Groups[3].Value+"  ·  sm_"+m.Groups[1].Value+"  ·  批次 "+m.Groups[2].Value;
+                gpuReady=true;
+            }
+        }catch(Exception e){
+            gpu.ForeColor=Color.Firebrick;gpu.Text=e.Message;gpuReady=false;
+        }
+        if(!IsDisposed)Enable();
     }
     void Pick(){
         using(var d=new OpenFileDialog{Multiselect=true,Filter="截图|*.png;*.jpg;*.jpeg;*.bmp"}){
@@ -151,7 +186,7 @@ class Jar : Form {
         busy=true;stopped=false;InvalidateSeed();Enable();
         try{
             Shot.Write(shots,path);
-            var psi=new ProcessStartInfo(Path.Combine(dir,"JarGPU.exe"),"\""+path+"\" 0 4294967296 "+range+" 16384"){
+            var psi=new ProcessStartInfo(Path.Combine(dir,"JarGPU.exe"),"\""+path+"\" 0 4294967296 "+range+" auto"){
                 CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true};
             var clock=Stopwatch.StartNew();
             worker=Process.Start(psi);Enable();status.Text="正在初始化 GPU…";
