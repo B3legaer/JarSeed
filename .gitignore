@@ -1,0 +1,14 @@
+*.log
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.zip
+*.obj
+*.lib
+*.exp
+*.pdb
+*.tmp
+__pycache__/
+.vs/
+src/*.exe
