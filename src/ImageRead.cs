@@ -8,6 +8,7 @@ using System.Linq;
 using System.Collections.Generic;
 class Shot {
  public string File; public int Icon,Neg; public double Score,Gap;
+ public bool Located;
  public int Size {get{return Icon%3+1;}}
  public static string Name(int i){return "红蓝黄绿"[i/9]+" · "+"晶球卵"[i/3%3]+" · "+"小中大"[i%3];}
  public override string ToString(){return Path.GetFileName(File)+" "+Name(Icon)+" -"+Neg+" "+Score.ToString("F3")+" "+Gap.ToString("F3");}
@@ -21,20 +22,72 @@ class Shot {
     }
    }return res;
  }
+ // Look for two long, bright perpendicular edges. A detail icon has
+ // neutral title and description strokes to its right, unlike the carousel.
+ static Rectangle Locate(Image im){
+   int w=im.Width,h=im.Height;
+   if(w<140||h<80||w>12000||h>8000||(long)w*h>45000000)
+     throw new Exception("请使用单张游戏画面或详情区截图");
+   using(var bmp=new Bitmap(w,h,PixelFormat.Format24bppRgb)){
+    using(var g=Graphics.FromImage(bmp))g.DrawImage(im,0,0,w,h);
+    var bits=bmp.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
+    int stride=bits.Stride;
+    byte[] b=new byte[stride*h];Marshal.Copy(bits.Scan0,b,0,b.Length);bmp.UnlockBits(bits);
+    int min=Math.Max(44,w/32),limit=Math.Min(h,w/2);
+    Rectangle found=Rectangle.Empty;double best=0;
+    for(int y=0;y<h-min;y++){
+     int row=y*stride+1;
+     for(int x=0;x<w-2*min;x++){
+      int p=row+x*3;
+      if(b[p]<50||(x>4&&b[p-15]>=50)||b[p+stride*8]<50||b[p+stride*20]<50)continue;
+      int length=0,end=0;
+      while(length<limit&&x+length<w&&length-end<=3){
+       if(b[p+length*3]>=50)end=length+1;
+       length++;
+      }
+      if(end<min)continue;
+      int bottom=0;
+      for(int j=0;j<limit&&y+j<h&&j-bottom<=3;j++)
+       if(b[p+j*stride]>=50)bottom=j+1;
+      if(bottom<min||Math.Abs(bottom-end)>end*.16)continue;
+      int sz=end;
+      if(y+sz>h+4||x+sz*2>w)continue;
+      int title=0,desc=0,step=Math.Max(1,sz/140);
+      for(int j=sz/5;j<sz*85/100&&y+j<h;j+=step)
+       for(int i=sz*133/100;i<sz*28/10&&x+i<w;i+=step){
+        int q=(y+j)*stride+3*(x+i);
+        if(b[q+1]<95||Math.Abs(b[q]-b[q+2])>36)continue;
+        if(j<sz*.52)title++;else if(j>sz*.57)desc++;
+       }
+      double density=(double)Math.Min(title,desc)*step*step/(sz*sz);
+      if(density<.004)continue;
+      double score=sz*(1.0+Math.Min(.06,density))*(1.0-Math.Abs(bottom-end)/(double)sz);
+      if(score>best){best=score;found=new Rectangle(x,y,sz,sz);}
+     }
+    }
+    return found;
+   }
+ }
  public static Shot Read(string path){
-   int w=960,h;
+   using(var im=Image.FromFile(path))return Measure(im,path);
+ }
+ public static Shot Measure(Image im,string path){
+   Rectangle box=Locate(im);
+   bool located=!box.IsEmpty;
+   int w=960,h=(int)Math.Round(im.Height*(double)w/im.Width);
+   if(!located&&(h<450||h>640))throw new Exception("找不到详情图标，请保留完整图标边框和右侧词条："+Path.GetFileName(path));
+   if(located){w=416;h=260;}
    byte[] b;
-   using(var im=Image.FromFile(path)){
-    h=(int)Math.Round(im.Height*(double)w/im.Width);
-    if(h<220||h>1100)throw new Exception("请使用横向截图");
-    using(var sm=new Bitmap(w,h,PixelFormat.Format24bppRgb)){
+   using(var sm=new Bitmap(w,h,PixelFormat.Format24bppRgb)){
       using(var g=Graphics.FromImage(sm)){
         g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-        g.DrawImage(im,0,0,w,h);
+        if(located){
+          float scale=96f/box.Width;
+          g.DrawImage(im,10-box.X*scale,10-box.Y*scale,im.Width*scale,im.Height*scale);
+        }else g.DrawImage(im,0,0,w,h);
       }
       var bits=sm.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
       b=new byte[bits.Stride*h];Marshal.Copy(bits.Scan0,b,0,b.Length);sm.UnlockBits(bits);
-    }
    }
    var scores=new double[36];int bx=0,by=0,bs=0;
    double best=0;var sample=new int[432];
@@ -58,10 +111,11 @@ class Shot {
        if(dot>best){best=dot;bx=x;by=y;bs=sz;}
      }
    };
-   int side=Math.Min(96,(int)(h*.18)),left=480-(int)(side*3.72);
+   int side=located?96:Math.Min(96,(int)(h*.18)),left=located?10:480-(int)(side*3.72);
+   int cx=located?10:32,cy=located?10:27,top=located?10:h/2;
    for(int sz=side-6;sz<=side+6;sz+=6)
-    for(int x=left-32;x<=left+32;x+=5)
-     for(int y=h/2-27;y<=h/2+27;y+=5)probe(x,y,sz);
+    for(int x=left-cx;x<=left+cx;x+=5)
+     for(int y=top-cy;y<=top+cy;y+=5)probe(x,y,sz);
    int xx=bx,yy=by,ss=bs;
    if(ss<30)throw new Exception("找不到详情图标");
    for(int sz=ss-4;sz<=ss+4;sz+=2)
@@ -76,7 +130,10 @@ class Shot {
      }
      if(blue>=8){if(y-last>bs*.22)count++;last=y;}
    }
-   return new Shot{File=path,Icon=icon,Neg=count,Score=best,Gap=best-scores.OrderByDescending(v=>v).ElementAt(1)};
+   if(best<.63)throw new Exception("未能确认遗物图标："+Path.GetFileName(path));
+   if(located&&im.Height-box.Y<box.Width*(.91+.48*(icon%3)))
+      throw new Exception("词条区域可能被裁掉："+Path.GetFileName(path));
+   return new Shot{File=path,Icon=icon,Neg=count,Located=located,Score=best,Gap=best-scores.OrderByDescending(v=>v).ElementAt(1)};
  }
  public static void Write(IEnumerable<Shot> shots,string file){
    int[][] cut={new[]{0,838861,5033165,8388608},new[]{0,4194304,8388608},

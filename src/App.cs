@@ -8,8 +8,8 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("1.1.0.0")]
-[assembly:AssemblyFileVersion("1.1.0.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
+[assembly:AssemblyFileVersion("1.2.0.0")]
 
 class Jar : Form {
     static Color ink=Color.FromArgb(24,41,59),teal=Color.FromArgb(0,109,106);
@@ -43,7 +43,7 @@ class Jar : Form {
         b.SelectedIndex=0;
     }
     public Jar(){
-        Text="小壶识种  |  JarSeed 1.1.0"; BackColor=Color.FromArgb(246,249,250);ForeColor=ink;
+        Text="小壶识种  |  JarSeed 1.2.0"; BackColor=Color.FromArgb(246,249,250);ForeColor=ink;
         Font=new Font("Microsoft YaHei UI",10);AutoScaleMode=AutoScaleMode.None;
         ClientSize=new Size(1000,696);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         StartPosition=FormStartPosition.CenterScreen; AllowDrop=true;
@@ -53,7 +53,7 @@ class Jar : Form {
         gpu.ForeColor=teal;
         Shown+=(o,e)=>DetectGpu();
         add=Btn("选择十张截图",810,20,166,Pick,true);
-        Txt("每颗选中后截一张，保留完整游戏画面。可拖入 10 张图片；按文件名排序，核对从左到右的顺序。",26,62,950,32);
+        Txt("全屏和详情截图可混用。保留大图标四边、名称及下方全部词条。一次拖入 10 张，按文件名排序。",26,62,950,32);
         Put(list,26,109,438,351);list.View=View.Details;list.FullRowSelect=true;list.HideSelection=false;
         list.MultiSelect=false;list.HeaderStyle=ColumnHeaderStyle.Nonclickable;list.BorderStyle=BorderStyle.FixedSingle;
         list.SmallImageList=new ImageList{ImageSize=new Size(1,29)};
@@ -137,8 +137,8 @@ class Jar : Form {
             shots=data;list.Items.Clear();
             for(int i=0;i<10;i++){list.Items.Add(new ListViewItem(new[]{"","","",""}));RefreshRow(i);}
             list.Items[0].Selected=true;
-            status.Text="识别完成  ·  请核对顺序和负面数。尤其注意换行的蓝字仍只算一条。";
-        }catch(Exception ex){shots.Clear();list.Items.Clear();status.Text="识别失败："+ex.Message;}
+            status.Text="自动定位 "+shots.Count(s=>s.Located)+"/10  ·  请核对顺序和负面数。换行的蓝字仍只算一条。";
+        }catch(Exception ex){shots.Clear();list.Items.Clear();if(preview.Image!=null){preview.Image.Dispose();preview.Image=null;}info.Text="请重新选择十张截图";status.Text="识别失败："+ex.Message;}
         finally{busy=false;Enable();}
     }
     void RefreshRow(int i){
@@ -146,7 +146,7 @@ class Jar : Form {
         string name=Path.GetFileNameWithoutExtension(s.File);
         r.SubItems[1].Text=name.Length>15?"…"+name.Substring(name.Length-13):name;
         r.SubItems[2].Text=Shot.Name(s.Icon);r.SubItems[3].Text=s.Neg.ToString();
-        r.BackColor=s.Neg>s.Size||s.Score<.79||s.Gap<.006?Color.FromArgb(255,225,182):Color.White;
+        r.BackColor=!s.Located||s.Neg>s.Size||s.Score<.79||s.Gap<.006?Color.FromArgb(255,225,182):Color.White;
     }
     void ShowSelected(){
         int i=Selected;Enable();if(i<0||i>=shots.Count)return;
@@ -155,7 +155,7 @@ class Jar : Form {
         if(preview.Image!=null){preview.Image.Dispose();preview.Image=null;}
         try{using(var im=Image.FromFile(s.File))preview.Image=new Bitmap(im);}
         catch{info.Text="无法预览，源文件可能已移动。";return;}
-        info.Text="第 "+(i+1)+" 颗  ·  点击放大  ·  图标相似度 "+s.Score.ToString("P0");
+        info.Text="第 "+(i+1)+" 颗  ·  "+(s.Located?"自动定位":"全屏回退，请核对")+"  ·  相似度 "+s.Score.ToString("P0")+"  ·  点击放大";
     }
     void Zoom(){
         if(preview.Image==null)return;

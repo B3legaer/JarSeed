@@ -12,3 +12,4 @@
 __pycache__/
 .vs/
 src/*.exe
+src/test-input.txt
