@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -9,6 +9,8 @@ using System.Collections.Generic;
 class Shot {
  public string File; public int Icon,Neg; public double Score,Gap;
  public bool Located;
+ public Rectangle Box;
+ public Bitmap Detail;
  public int Size {get{return Icon%3+1;}}
  public static string Name(int i){return "红蓝黄绿"[i/9]+" · "+"晶球卵"[i/3%3]+" · "+"小中大"[i%3];}
  public override string ToString(){return Path.GetFileName(File)+" "+Name(Icon)+" -"+Neg+" "+Score.ToString("F3")+" "+Gap.ToString("F3");}
@@ -24,7 +26,7 @@ class Shot {
  }
  // Look for two long, bright perpendicular edges. A detail icon has
  // neutral title and description strokes to its right, unlike the carousel.
- static Rectangle Locate(Image im){
+ static Rectangle Locate(Image im,bool autoMode){
    int w=im.Width,h=im.Height;
    if(w<140||h<80||w>12000||h>8000||(long)w*h>45000000)
      throw new Exception("请使用单张游戏画面或详情区截图");
@@ -35,7 +37,7 @@ class Shot {
     byte[] b=new byte[stride*h];Marshal.Copy(bits.Scan0,b,0,b.Length);bmp.UnlockBits(bits);
     int min=Math.Max(44,w/32),limit=Math.Min(h,w/2);
     Rectangle found=Rectangle.Empty;double best=0;
-    for(int y=0;y<h-min;y++){
+    for(int y=autoMode?h*38/100:0;y<h-min;y++){
      int row=y*stride+1;
      for(int x=0;x<w-2*min;x++){
       int p=row+x*3;
@@ -71,8 +73,8 @@ class Shot {
  public static Shot Read(string path){
    using(var im=Image.FromFile(path))return Measure(im,path);
  }
- public static Shot Measure(Image im,string path){
-   Rectangle box=Locate(im);
+ public static Shot Measure(Image im,string path,bool autoMode=false){
+   Rectangle box=Locate(im,autoMode);
    bool located=!box.IsEmpty;
    int w=960,h=(int)Math.Round(im.Height*(double)w/im.Width);
    if(!located&&(h<450||h>640))throw new Exception("找不到详情图标，请保留完整图标边框和右侧词条："+Path.GetFileName(path));
@@ -133,7 +135,7 @@ class Shot {
    if(best<.63)throw new Exception("未能确认遗物图标："+Path.GetFileName(path));
    if(located&&im.Height-box.Y<box.Width*(.91+.48*(icon%3)))
       throw new Exception("词条区域可能被裁掉："+Path.GetFileName(path));
-   return new Shot{File=path,Icon=icon,Neg=count,Located=located,Score=best,Gap=best-scores.OrderByDescending(v=>v).ElementAt(1)};
+   return new Shot{File=path,Icon=icon,Neg=count,Box=box,Located=located,Score=best,Gap=best-scores.OrderByDescending(v=>v).ElementAt(1)};
  }
  public static void Write(IEnumerable<Shot> shots,string file){
    int[][] cut={new[]{0,838861,5033165,8388608},new[]{0,4194304,8388608},

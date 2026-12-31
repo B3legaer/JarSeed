@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Drawing;
 using System.Windows.Forms;
@@ -8,8 +8,9 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("1.2.0.0")]
-[assembly:AssemblyFileVersion("1.2.0.0")]
+using System.Runtime.InteropServices;
+[assembly:AssemblyVersion("1.3.1.0")]
+[assembly:AssemblyFileVersion("1.3.1.0")]
 
 class Jar : Form {
     static Color ink=Color.FromArgb(24,41,59),teal=Color.FromArgb(0,109,106);
@@ -19,6 +20,64 @@ class Jar : Form {
     ComboBox icon=new ComboBox(),neg=new ComboBox(),window=new ComboBox();
     Label status,info,gpu;
     bool gpuReady;
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h,int id);
+    const int HotId=3107;
+    Timer watch=new Timer{Interval=220};
+    bool registered,autoRun;
+    Label hint;
+    System.Threading.CancellationTokenSource capture;
+    void Watch(){
+        bool game=global::Capture.Game()!=IntPtr.Zero;
+        if(game&&!registered)registered=RegisterHotKey(Handle,HotId,0x4000,(uint)Keys.F7);
+        if(!game&&registered){UnregisterHotKey(Handle,HotId);registered=false;}
+        if(!game&&capture!=null)capture.Cancel();
+        hint.Text=game&&!registered?"F7 已被其他程序占用，请释放快捷键或手动导入截图。":
+            "F7  游戏前台：十连选中第一颗后按一次，自动截图并搜索；再按停止。也可拖入十张截图。";
+    }
+    protected override void WndProc(ref Message m){
+        if(m.Msg==0x312&&m.WParam.ToInt32()==HotId){
+            if(capture!=null||autoRun){Stop();return;}
+            var h=global::Capture.Game();
+            if(!busy&&h!=IntPtr.Zero&&Enabled)Auto(h);
+            return;
+        }
+        base.WndProc(ref m);
+    }
+    void ClearShots(){
+        list.Items.Clear();
+        if(preview.Image!=null){preview.Image.Dispose();preview.Image=null;}
+        foreach(var s in shots)if(s.Detail!=null)s.Detail.Dispose();
+        shots.Clear();
+    }
+    void Fill(List<Shot> data){
+        ClearShots();shots=data;
+        for(int i=0;i<10;i++){list.Items.Add(new ListViewItem(new[]{"","","",""}));RefreshRow(i);}
+        list.Items[0].Selected=true;
+    }
+    async void Auto(IntPtr h){
+        if(!gpuReady){status.Text="请先确认显卡可用。";System.Media.SystemSounds.Exclamation.Play();return;}
+        busy=true;InvalidateSeed();
+        var cts=capture=new System.Threading.CancellationTokenSource();
+        Enable();status.Text="正在确认第一颗，保持游戏在前台，不要操作方向键。";
+        bool ready=false;
+        try{
+            var report=new Progress<int>(n=>{
+                if(capture!=cts||IsDisposed)return;
+                status.Text="已确认 "+n+"/10 颗  ·  保持游戏前台  ·  F7 停止";
+                progress.Value=n*100;
+            });
+            var data=await Task.Run(()=>global::Capture.Start(h,cts.Token,n=>((IProgress<int>)report).Report(n)));
+            if(cts.IsCancellationRequested||IsDisposed){
+                foreach(var item in data)item.Detail.Dispose();
+                throw new OperationCanceledException();
+            }
+            Fill(data);ready=true;
+        }catch(OperationCanceledException){status.Text="已停止。请手动回到第一颗，再按 F7。";}
+        catch(Exception e){status.Text="已停止："+e.Message;System.Media.SystemSounds.Exclamation.Play();}
+        finally{capture=null;cts.Dispose();busy=false;if(!IsDisposed)Enable();}
+        if(ready){autoRun=true;Run();}
+    }
     TextBox seed=new TextBox();
     Button add,start,cancel,copy,up,down;
     ProgressBar progress=new ProgressBar();
@@ -43,7 +102,7 @@ class Jar : Form {
         b.SelectedIndex=0;
     }
     public Jar(){
-        Text="小壶识种  |  JarSeed 1.2.0"; BackColor=Color.FromArgb(246,249,250);ForeColor=ink;
+        Text="小壶识种  |  JarSeed 1.3.1 预览版"; BackColor=Color.FromArgb(246,249,250);ForeColor=ink;
         Font=new Font("Microsoft YaHei UI",10);AutoScaleMode=AutoScaleMode.None;
         ClientSize=new Size(1000,696);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         StartPosition=FormStartPosition.CenterScreen; AllowDrop=true;
@@ -53,7 +112,8 @@ class Jar : Form {
         gpu.ForeColor=teal;
         Shown+=(o,e)=>DetectGpu();
         add=Btn("选择十张截图",810,20,166,Pick,true);
-        Txt("全屏和详情截图可混用。保留大图标四边、名称及下方全部词条。一次拖入 10 张，按文件名排序。",26,62,950,32);
+        hint=Txt("F7  游戏前台：十连选中第一颗后按一次，自动截图并搜索；再按停止。也可拖入十张截图。",26,62,950,32);
+        watch.Tick+=(o,e)=>Watch();Shown+=(o,e)=>watch.Start();
         Put(list,26,109,438,351);list.View=View.Details;list.FullRowSelect=true;list.HideSelection=false;
         list.MultiSelect=false;list.HeaderStyle=ColumnHeaderStyle.Nonclickable;list.BorderStyle=BorderStyle.FixedSingle;
         list.SmallImageList=new ImageList{ImageSize=new Size(1,29)};
@@ -77,17 +137,17 @@ class Jar : Form {
         Put(seed,676,525,177,33);seed.ReadOnly=true;seed.Font=new Font("Consolas",15,FontStyle.Bold);
         seed.BackColor=Color.White;
         copy=Btn("复制",865,524,111,CopySeed,true);
-        status=Txt("等待截图  ·  全部计算在本机完成，不读取游戏进程。",26,602,950,40,11,true);
+        status=Txt("等待截图  ·  自动模式只在游戏前台采集，截图仅保留在内存。",26,602,950,40,11,true);
         status.ForeColor=teal;
         Txt("种子仅对应本次游戏进程。复制到 Omnitreign 后，请按原流程重新校准游标。",26,644,950,30);
         DragEnter+=(o,e)=>{if(!busy&&e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
         DragDrop+=(o,e)=>Import((string[])e.Data.GetData(DataFormats.FileDrop));
-        FormClosing+=(o,e)=>{if(worker!=null)Stop();};
+        FormClosing+=(o,e)=>{watch.Stop();if(registered)UnregisterHotKey(Handle,HotId);Stop();};
         Enable();
     }
     void Enable(){
         add.Enabled=window.Enabled=!busy;
-        start.Enabled=gpuReady&&!busy&&shots.Count==10;cancel.Enabled=worker!=null;
+        start.Enabled=gpuReady&&!busy&&shots.Count==10;cancel.Enabled=worker!=null||capture!=null;
         up.Enabled=down.Enabled=icon.Enabled=neg.Enabled=!busy&&Selected>=0;
         copy.Enabled=!busy&&seed.Text.Length>0;
     }
@@ -134,11 +194,9 @@ class Jar : Form {
         try{
             paths=files.OrderBy(f=>Regex.Replace(Path.GetFileName(f),@"\d+",m=>m.Value.PadLeft(16,'0')),StringComparer.OrdinalIgnoreCase).ToArray();
             var data=await Task.Run(()=>paths.Select(Shot.Read).ToList());
-            shots=data;list.Items.Clear();
-            for(int i=0;i<10;i++){list.Items.Add(new ListViewItem(new[]{"","","",""}));RefreshRow(i);}
-            list.Items[0].Selected=true;
+            Fill(data);
             status.Text="自动定位 "+shots.Count(s=>s.Located)+"/10  ·  请核对顺序和负面数。换行的蓝字仍只算一条。";
-        }catch(Exception ex){shots.Clear();list.Items.Clear();if(preview.Image!=null){preview.Image.Dispose();preview.Image=null;}info.Text="请重新选择十张截图";status.Text="识别失败："+ex.Message;}
+        }catch(Exception ex){ClearShots();info.Text="请重新选择十张截图";status.Text="识别失败："+ex.Message;}
         finally{busy=false;Enable();}
     }
     void RefreshRow(int i){
@@ -153,7 +211,7 @@ class Jar : Form {
         var s=shots[i];selecting=true;
         icon.SelectedIndex=s.Icon;neg.SelectedIndex=s.Neg>3?-1:s.Neg;selecting=false;
         if(preview.Image!=null){preview.Image.Dispose();preview.Image=null;}
-        try{using(var im=Image.FromFile(s.File))preview.Image=new Bitmap(im);}
+        try{if(s.Detail!=null)preview.Image=new Bitmap(s.Detail);else using(var im=Image.FromFile(s.File))preview.Image=new Bitmap(im);}
         catch{info.Text="无法预览，源文件可能已移动。";return;}
         info.Text="第 "+(i+1)+" 颗  ·  "+(s.Located?"自动定位":"全屏回退，请核对")+"  ·  相似度 "+s.Score.ToString("P0")+"  ·  点击放大";
     }
@@ -174,7 +232,7 @@ class Jar : Form {
         var item=shots[i];shots[i]=shots[j];shots[j]=item;RefreshRow(i);RefreshRow(j);
         list.Items[j].Selected=true;list.Items[j].EnsureVisible();InvalidateSeed();status.Text="已调整顺序，请重新搜索。";
     }
-    void Stop(){stopped=true;try{if(worker!=null&&!worker.HasExited)worker.Kill();}catch{}}
+    void Stop(){stopped=true;if(capture!=null)capture.Cancel();try{if(worker!=null&&!worker.HasExited)worker.Kill();}catch{}}
     void CopySeed(){
         try{Clipboard.SetText(seed.Text);status.Text="已复制种子 "+seed.Text+"，请在 Omnitreign 中校准游标。";}
         catch{seed.SelectAll();seed.Focus();status.Text="剪贴板忙，请按 Ctrl+C。";}
@@ -208,7 +266,7 @@ class Jar : Form {
                 seed.Text=found;status.Text="找到唯一匹配  ·  "+clock.Elapsed.TotalSeconds.ToString("F1")+" 秒  ·  点击复制后重新校准。";
             }else status.Text=hits==0?"未命中，请核对截图顺序、形状和负面数，再扩大游标范围。":"有 "+hits+" 个候选，无法唯一确认。请核对输入。";
         }catch(Exception ex){status.Text=ex.Message;}
-        finally{if(worker!=null)worker.Dispose();worker=null;busy=false;Enable();try{File.Delete(path);}catch{}}
+        finally{if(worker!=null)worker.Dispose();worker=null;busy=false;autoRun=false;Enable();try{File.Delete(path);}catch{}}
     }
     [STAThread]static void Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
